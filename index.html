@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ultimate Word Puzzle</title>
+<style>
+  body {
+    margin:0; padding:0;
+    font-family:'Segoe UI',sans-serif;
+    background: linear-gradient(135deg,#0f1724,#1e2a3c);
+    display:flex; flex-direction:column; align-items:center; min-height:100vh; color:#fff;
+  }
+  h1 { margin:15px 0 5px 0; font-size:2.2em; text-shadow:1px 1px 4px #000; }
+  .controls { display:flex; gap:12px; margin:10px 0; flex-wrap:wrap; justify-content:center; }
+  .controls button, select {
+    padding:10px 18px; border:none; border-radius:8px;
+    cursor:pointer; background:#1e2a3c; color:#fff; font-weight:bold;
+    transition:0.3s; box-shadow:0 3px 6px rgba(0,0,0,0.4);
+  }
+  .controls button:hover, select:hover { background:#ffcc00; color:#000; transform:scale(1.05); }
+  .status { margin-top:5px; font-size:1em; text-align:center; }
+
+  #gameWrapper { display:flex; gap:20px; margin-top:20px; flex-wrap:wrap; justify-content:center; }
+  #gridWrap { display:grid; gap:6px; padding:12px; border-radius:12px;
+    background: rgba(30,42,60,0.8); box-shadow:0 6px 20px rgba(0,0,0,0.5);
+  }
+  .cell {
+    display:flex; justify-content:center; align-items:center;
+    font-weight:bold; font-size:20px; border-radius:8px; cursor:pointer; user-select:none;
+    transition:0.2s; box-shadow:2px 2px 6px rgba(0,0,0,0.5), inset 1px 1px 2px rgba(255,255,255,0.1);
+    background: linear-gradient(145deg,#1f2c44,#162135);
+  }
+  .cell:hover { transform: scale(1.1); background:#2e3a55; }
+  .cell.selected { background-color:#ffcc00; color:#000; transform:scale(1.15); }
+  .cell.found { background-color:#28c878; text-decoration:line-through; color:#fff; }
+
+  .sidebar { width:240px; max-height:650px; overflow-y:auto; }
+  .sidebar h2 { font-size:1.3em; margin:0 0 10px 0; text-align:center; text-shadow:1px 1px 3px #000; }
+  .word-list { list-style:none; padding:0; margin:0; }
+  .word-list li { margin-bottom:8px; padding:6px 8px; border-radius:6px; transition:0.3s; }
+  .word-list li.found { text-decoration:line-through; background:rgba(40,200,120,0.3); color:#94a3b8; }
+
+  @media(max-width:950px){ #gameWrapper{flex-direction:column; align-items:center;} .sidebar{width:100%; max-width:500px;} }
+</style>
+</head>
+<body>
+<h1>Ultimate Word Puzzle</h1>
+
+<div class="controls">
+  <select id="difficulty">
+    <option value="easy">Easy (12×12)</option>
+    <option value="medium">Medium (16×16)</option>
+    <option value="hard">Hard (20×20)</option>
+  </select>
+  <button id="newPuzzle">New Puzzle</button>
+  <button id="shuffleGrid">Shuffle Letters</button>
+  <button id="hintBtn">Hint</button>
+</div>
+
+<div class="status">
+  <span id="foundCount">Found: 0</span> |
+  <span id="timer">Time: 00:00</span> |
+  <span id="score">Score: 0</span>
+</div>
+
+<div id="gameWrapper">
+  <div id="gridWrap"></div>
+  <div class="sidebar">
+    <h2>Words to Find</h2>
+    <ul id="wordList" class="word-list"></ul>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+  const BIG_WORD_BANK=[
+    'JAVASCRIPT','PUZZLE','BROWSER','HTML','CSS','FUNCTION','ARRAY','OBJECT','ASYNC','LOGIC',
+    'VARIABLE','STRING','NUMBER','BOOLEAN','CONSOLE','DOCUMENT','ELEMENT','STYLE','WINDOW','EVENT',
+    'LOOP','IF','ELSE','SWITCH','FOR','WHILE','MAP','FILTER','REDUCE','PROMISE','FETCH','JSON',
+    'LOCALSTORAGE','SESSION','COOKIE','INPUT','BUTTON','CLICK','MOUSE','KEYBOARD','TOUCH',
+    'CLASS','ID','ATTRIBUTE','NODE','CHILD','PARENT','SCOPE','CLOSURE','DEBUG','ERROR',
+    'MODULE','PACKAGE','IMPORT','EXPORT','TYPE','INTERFACE','DEBUGGER','ASYNCAWAIT','PROMISES'
+  ];
+
+  const gridWrap=document.getElementById('gridWrap');
+  const wordListEl=document.getElementById('wordList');
+  const foundCountEl=document.getElementById('foundCount');
+  const timerEl=document.getElementById('timer');
+  const scoreEl=document.getElementById('score');
+  const newBtn=document.getElementById('newPuzzle');
+  const shuffleBtn=document.getElementById('shuffleGrid');
+  const hintBtn=document.getElementById('hintBtn');
+  const diffSelect=document.getElementById('difficulty');
+
+  let GRID_SIZE=12;
+  let NUM_WORDS=[8,12]; // min,max
+  let grid=[],placedWords=[],foundWords=new Set(),selection=[],isMouseDown=false;
+  let startTime,timerInterval,score=0;
+  let previousWords=[];
+
+  function randInt(min,max){return Math.floor(Math.random()*(max-min+1))+min;}
+  function shuffleArray(a){const arr=a.slice();for(let i=arr.length-1;i>0;i--){const j=randInt(0,i);[arr[i],arr[j]]=[arr[j],arr[i]];}return arr;}
+
+  function startTimer(){clearInterval(timerInterval);startTime=Date.now();timerInterval=setInterval(()=>{
+    const diff=Math.floor((Date.now()-startTime)/1000);const mm=String(Math.floor(diff/60)).padStart(2,'0');const ss=String(diff%60).padStart(2,'0');
+    timerEl.textContent=`Time: ${mm}:${ss}`;},250);}
+  function stopTimer(){clearInterval(timerInterval);}
+
+  function makeEmptyGrid(){grid=Array.from({length:GRID_SIZE},()=>Array.from({length:GRID_SIZE},()=>({char:'',el:null})));}
+
+  function placeWord(word){
+    const dirs=[{dx:1,dy:0},{dx:0,dy:1},{dx:1,dy:1},{dx:-1,dy:1}];
+    for(let tries=0;tries<200;tries++){
+      const dir=dirs[randInt(0,dirs.length-1)];
+      const row=randInt(0,GRID_SIZE-1); const col=randInt(0,GRID_SIZE-1);
+      const endRow=row+dir.dy*(word.length-1); const endCol=col+dir.dx*(word.length-1);
+      if(endRow<0||endRow>=GRID_SIZE||endCol<0||endCol>=GRID_SIZE) continue;
+      let ok=true; for(let i=0;i<word.length;i++){const r=row+dir.dy*i,c=col+dir.dx*i;if(grid[r][c].char && grid[r][c].char!==word[i])ok=false;}
+      if(!ok) continue;
+      for(let i=0;i<word.length;i++){const r=row+dir.dy*i,c=col+dir.dx*i;grid[r][c].char=word[i];}
+      placedWords.push({word,row,col,dx:dir.dx,dy:dir.dy}); return true;
+    }
+    return false;
+  }
+
+  function fillGrid(){
+    const letters='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    for(let r=0;r<GRID_SIZE;r++)for(let c=0;c<GRID_SIZE;c++)if(!grid[r][c].char)grid[r][c].char=letters[randInt(0,letters.length-1)];
+  }
+
+  function renderGrid(){
+    gridWrap.innerHTML=''; gridWrap.style.gridTemplateColumns=`repeat(${GRID_SIZE},50px)`; gridWrap.style.gridTemplateRows=`repeat(${GRID_SIZE},50px)`;
+    for(let r=0;r<GRID_SIZE;r++)for(let c=0;c<GRID_SIZE;c++){
+      const cell=document.createElement('div'); cell.className='cell'; cell.textContent=grid[r][c].char;
+      cell.dataset.r=r; cell.dataset.c=c; grid[r][c].el=cell; gridWrap.appendChild(cell);
+    }
+  }
+
+  function renderWordList(){
+    wordListEl.innerHTML='';
+    placedWords.forEach(p=>{
+      const li=document.createElement('li'); li.textContent=p.word;
+      if(foundWords.has(p.word)) li.classList.add('found');
+      wordListEl.appendChild(li);
+    });
+    foundCountEl.textContent=`Found: ${foundWords.size} / ${placedWords.length}`;
+    scoreEl.textContent=`Score: ${score}`;
+  }
+
+  function selectCell(e){const cell=e.target.closest('.cell'); if(!cell||selection.includes(cell)) return; cell.classList.add('selected'); selection.push(cell);}
+  function clearSelection(){selection.forEach(c=>c.classList.remove('selected')); selection=[];}
+
+  function checkSelection(){
+    const word=selection.map(c=>c.textContent).join('');
+    const rev=selection.map(c=>c.textContent).reverse().join('');
+    for(const pw of placedWords){if(foundWords.has(pw.word)) continue;
+      if(pw.word===word||pw.word===rev){
+        foundWords.add(pw.word);
+        score+=pw.word.length*10; // score points
+        for(let i=0;i<pw.word.length;i++){const r=pw.row+pw.dy*i,c=pw.col+pw.dx*i;grid[r][c].el.classList.add('found');}
+      }
+    }
+    renderWordList(); if(foundWords.size===placedWords.length) stopTimer();
+  }
+
+  function setupDifficulty(){
+    const diff=diffSelect.value;
+    if(diff==='easy'){GRID_SIZE=12; NUM_WORDS=[8,12];}
+    else if(diff==='medium'){GRID_SIZE=16; NUM_WORDS=[12,18];}
+    else {GRID_SIZE=20; NUM_WORDS=[15,25];}
+  }
+
+  function newPuzzle(){
+    setupDifficulty();
+    foundWords.clear(); placedWords=[]; score=0; makeEmptyGrid();
+    let available=BIG_WORD_BANK.filter(w=>!previousWords.includes(w));
+    let numWords=randInt(NUM_WORDS[0],NUM_WORDS[1]);
+    let words=shuffleArray(available).slice(0,numWords);
+    words.forEach(w=>placeWord(w)); fillGrid(); renderGrid(); renderWordList(); startTimer();
+    previousWords=previousWords.concat(words).slice(-60);
+  }
+
+  function shuffleLetters(){const letters=[];for(let r=0;r<GRID_SIZE;r++)for(let c=0;c<GRID_SIZE;c++)letters.push(grid[r][c].char);
+    const shuffled=shuffleArray(letters); let idx=0;
+    for(let r=0;r<GRID_SIZE;r++)for(let c=0;c<GRID_SIZE;c++){grid[r][c].char=shuffled[idx++]; grid[r][c].el.textContent=grid[r][c].char; grid[r][c].el.classList.remove('found');} foundWords.clear(); renderWordList();}
+
+  function hint(){const pending=placedWords.filter(p=>!foundWords.has(p.word)); if(!pending.length)return;
+    const p=pending[0]; let idx=randInt(0,p.word.length-1); grid[p.row+p.dy*idx][p.col+p.dx*idx].el.classList.add('selected');
+    setTimeout(()=>grid[p.row+p.dy*idx][p.col+p.dx*idx].el.classList.remove('selected'),1200);}
+
+  gridWrap.addEventListener('mousedown',e=>{isMouseDown=true; selectCell(e);});
+  gridWrap.addEventListener('mousemove',e=>{if(isMouseDown) selectCell(e);});
+  document.addEventListener('mouseup',e=>{if(isMouseDown){isMouseDown=false; checkSelection(); clearSelection();}});
+
+  // Touch support
+  gridWrap.addEventListener('touchstart',e=>{e.preventDefault(); isMouseDown=true; selectCell(e.touches[0]);});
+  gridWrap.addEventListener('touchmove',e=>{e.preventDefault(); if(isMouseDown)selectCell(e.touches[0]);});
+  document.addEventListener('touchend',e=>{if(isMouseDown){isMouseDown=false; checkSelection(); clearSelection();}});
+
+  newBtn.addEventListener('click',newPuzzle);
+  shuffleBtn.addEventListener('click',shuffleLetters);
+  hintBtn.addEventListener('click',hint);
+  diffSelect.addEventListener('change',newPuzzle);
+
+  newPuzzle();
+});
+</script>
+</body>
+</html>
